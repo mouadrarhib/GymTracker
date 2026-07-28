@@ -33,6 +33,7 @@ export function ExerciseLogCard({
   const [confirmed, setConfirmed] = useState(false);
   const [lastLogged, setLastLogged] = useState<SessionSet[] | null>(null);
   const [savedPulse, setSavedPulse] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -63,7 +64,12 @@ export function ExerciseLogCard({
   }, [sessionId, item.id, item.recommendedSets, userId, exercise]);
 
   const debouncedSave = useDebouncedCallback((setNumber: number, weight: number, reps: number) => {
-    saveSet(sessionId, item.id, setNumber, weight, reps);
+    saveSet(sessionId, item.id, setNumber, weight, reps)
+      .then(() => setSaveError(null))
+      .catch((err) => {
+        console.error("Failed to autosave set", err);
+        setSaveError("Couldn't save — check your connection.");
+      });
   }, 500);
 
   function updateRow(setNumber: number, field: "weight" | "reps", value: string) {
@@ -80,13 +86,19 @@ export function ExerciseLogCard({
   }
 
   async function handleSaveExercise() {
-    await Promise.all(
-      rows.map((r) => saveSet(sessionId, item.id, r.setNumber, Number(r.weight) || 0, Number(r.reps) || 0))
-    );
-    await confirmExercise(sessionId, item.id);
-    setConfirmed(true);
-    setSavedPulse(true);
-    setTimeout(() => setSavedPulse(false), 1200);
+    try {
+      setSaveError(null);
+      await Promise.all(
+        rows.map((r) => saveSet(sessionId, item.id, r.setNumber, Number(r.weight) || 0, Number(r.reps) || 0))
+      );
+      await confirmExercise(sessionId, item.id);
+      setConfirmed(true);
+      setSavedPulse(true);
+      setTimeout(() => setSavedPulse(false), 1200);
+    } catch (err) {
+      console.error("Failed to save exercise", err);
+      setSaveError("Couldn't save this exercise. Please try again.");
+    }
   }
 
   if (!exercise) return null;
@@ -151,6 +163,8 @@ export function ExerciseLogCard({
           );
         })}
       </div>
+
+      {saveError && <p className="mt-2 text-xs font-medium text-danger">{saveError}</p>}
 
       <div className="mt-3 flex items-center gap-2">
         <button
