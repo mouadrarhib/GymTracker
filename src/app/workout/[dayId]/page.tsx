@@ -8,6 +8,7 @@ import { getProgramDay, getProgramExercises } from "@/lib/data/programs";
 import { finishSession, getActiveSession, startSession } from "@/lib/data/sessions";
 import type { ProgramDay, ProgramExercise, Session } from "@/lib/types";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { BackLink } from "@/components/layout/BackLink";
 import { Button } from "@/components/ui/Button";
 import { ExerciseLogCard } from "@/components/workout/ExerciseLogCard";
 
@@ -45,6 +46,7 @@ export default function WorkoutPage({ params }: { params: Promise<{ dayId: strin
   if (!day) {
     return (
       <div className="mx-auto max-w-md px-5 pb-10 pt-6">
+        <BackLink href="/programs" label="Back to programs" />
         <p className="text-sm text-text-secondary">Training day not found.</p>
       </div>
     );
@@ -52,6 +54,7 @@ export default function WorkoutPage({ params }: { params: Promise<{ dayId: strin
 
   return (
     <div className="mx-auto max-w-md px-5 pb-28 pt-6">
+      <BackLink href={`/programs/${day.programId}`} label="Back to program" />
       <PageHeader title={day.label} subtitle="Log today's session" />
 
       {items.length === 0 ? (

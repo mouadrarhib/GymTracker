@@ -1,7 +1,6 @@
 "use client";
 
 import { use, useState } from "react";
-import Link from "next/link";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
 import { useLocalData } from "@/lib/hooks/useLocalData";
 import {
@@ -19,6 +18,7 @@ import { mediaUrl } from "@/lib/media";
 import { titleCase } from "@/lib/format";
 import type { Exercise, ProgramDay, ProgramExercise } from "@/lib/types";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { BackLink } from "@/components/layout/BackLink";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
@@ -67,12 +67,7 @@ export default function DayEditorPage({
 
   return (
     <div className="mx-auto max-w-md px-5 pb-10 pt-6">
-      <Link
-        href={`/programs/${programId}`}
-        className="mb-3 inline-block text-xs font-semibold uppercase tracking-wide text-text-muted hover:text-accent"
-      >
-        ← Back to program
-      </Link>
+      <BackLink href={`/programs/${programId}`} label="Back to program" />
       <PageHeader
         title={day.label}
         subtitle="Exercises for this day"

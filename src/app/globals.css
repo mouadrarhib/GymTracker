@@ -93,6 +93,19 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Hide native number-input spinner arrows — they eat into the input's
+   available width inside grid/flex tracks and look inconsistent across
+   browsers, which is worse on cramped mobile set/rep rows. */
+.no-spinner::-webkit-inner-spin-button,
+.no-spinner::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

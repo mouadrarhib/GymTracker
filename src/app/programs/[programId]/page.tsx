@@ -14,6 +14,7 @@ import {
 } from "@/lib/data/programs";
 import type { Program, ProgramDay } from "@/lib/types";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { BackLink } from "@/components/layout/BackLink";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
@@ -57,6 +58,7 @@ export default function ProgramDetailPage({ params }: { params: Promise<{ progra
   if (!program) {
     return (
       <div className="mx-auto max-w-md px-5 pb-10 pt-6">
+        <BackLink href="/programs" label="Back to programs" />
         <p className="text-sm text-text-secondary">Program not found.</p>
       </div>
     );
@@ -64,6 +66,7 @@ export default function ProgramDetailPage({ params }: { params: Promise<{ progra
 
   return (
     <div className="mx-auto max-w-md px-5 pb-10 pt-6">
+      <BackLink href="/programs" label="Back to programs" />
       <PageHeader
         title={program.name}
         subtitle="Training days"

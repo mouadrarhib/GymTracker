@@ -110,15 +110,15 @@ export function ExerciseLogCard({
       )}
 
       <div className="mt-3 flex flex-col gap-2">
-        <div className="grid grid-cols-[2rem_1fr_1fr] gap-2 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-          <span>Set</span>
+        <div className="grid grid-cols-[1.75rem_1fr_1fr] gap-2 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+          <span />
           <span>Weight (kg)</span>
           <span>Reps</span>
         </div>
         {rows.map((row) => {
           const reference = lastLogged?.[row.setNumber - 1];
           return (
-            <div key={row.setNumber} className="grid grid-cols-[2rem_1fr_1fr] items-center gap-2">
+            <div key={row.setNumber} className="grid grid-cols-[1.75rem_1fr_1fr] items-center gap-2">
               <span className="text-sm font-semibold tabular-nums text-text-secondary">{row.setNumber}</span>
               <input
                 type="number"
@@ -126,7 +126,7 @@ export function ExerciseLogCard({
                 placeholder={reference ? String(reference.weight) : "0"}
                 value={row.weight}
                 onChange={(e) => updateRow(row.setNumber, "weight", e.target.value)}
-                className="h-10 rounded-lg border border-border-strong bg-bg-raised text-center text-sm tabular-nums outline-none focus:border-accent"
+                className="no-spinner h-11 w-full min-w-0 rounded-lg border border-border-strong bg-bg-raised text-center text-sm tabular-nums outline-none focus:border-accent"
               />
               <input
                 type="number"
@@ -134,7 +134,7 @@ export function ExerciseLogCard({
                 placeholder={reference ? String(reference.reps) : "0"}
                 value={row.reps}
                 onChange={(e) => updateRow(row.setNumber, "reps", e.target.value)}
-                className="h-10 rounded-lg border border-border-strong bg-bg-raised text-center text-sm tabular-nums outline-none focus:border-accent"
+                className="no-spinner h-11 w-full min-w-0 rounded-lg border border-border-strong bg-bg-raised text-center text-sm tabular-nums outline-none focus:border-accent"
               />
             </div>
           );
