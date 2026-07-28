@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useAsyncData } from "@/lib/hooks/useAsyncData";
 import { createProgram, getProgramDays, getPrograms } from "@/lib/data/programs";
 import type { Program } from "@/lib/types";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -14,14 +14,21 @@ import { Input } from "@/components/ui/Field";
 export default function ProgramsPage() {
   const router = useRouter();
   const { loading, user } = useRequireAuth();
-  const programs = useLocalData<Program[]>(() => (user ? getPrograms(user.id) : []), []);
+  const { data: programs } = useAsyncData<Program[]>(
+    () => (user ? getPrograms(user.id) : Promise.resolve([])),
+    [user],
+    []
+  );
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleCreate(e: FormEvent) {
+  async function handleCreate(e: FormEvent) {
     e.preventDefault();
     if (!user || !name.trim()) return;
-    const program = createProgram(user.id, name.trim());
+    setSubmitting(true);
+    const program = await createProgram(user.id, name.trim());
+    setSubmitting(false);
     setName("");
     setCreating(false);
     router.push(`/programs/${program.id}`);
@@ -52,7 +59,7 @@ export default function ProgramsPage() {
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Push Pull Legs"
             />
-            <Button type="submit" size="md">
+            <Button type="submit" size="md" disabled={submitting}>
               Create
             </Button>
           </form>
@@ -78,7 +85,7 @@ export default function ProgramsPage() {
 }
 
 function ProgramRow({ program, onClick }: { program: Program; onClick: () => void }) {
-  const dayCount = useLocalData(() => getProgramDays(program.id).length, 0);
+  const { data: dayCount } = useAsyncData(() => getProgramDays(program.id).then((d) => d.length), [program.id], 0);
 
   return (
     <button onClick={onClick} className="w-full text-left">

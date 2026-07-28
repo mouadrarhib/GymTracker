@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { ProgramExercise } from "@/lib/types";
+import { useEffect, useState } from "react";
+import type { ProgramExercise, SessionSet } from "@/lib/types";
 import { getExerciseById } from "@/lib/data/exercises";
 import { confirmExercise, getLastLoggedSets, getSessionSets, saveSet } from "@/lib/data/sessions";
 import { useDebouncedCallback } from "@/lib/hooks/useDebouncedCallback";
@@ -28,32 +28,39 @@ export function ExerciseLogCard({
   showCaution: boolean;
 }) {
   const exercise = getExerciseById(item.exerciseId);
-
-  // Lazy-init from storage instead of an effect: this card only ever mounts
-  // once its parent's session/day data has already loaded (post-hydration),
-  // so reading localStorage in the initializer is safe and gives every set
-  // row a stable starting draft that the inputs then own locally.
-  const [rows, setRows] = useState<SetRow[]>(() => {
-    const existing = getSessionSets(sessionId).filter((s) => s.programExerciseId === item.id);
-    if (existing.length > 0) {
-      return existing.map((s) => ({
-        setNumber: s.setNumber,
-        weight: s.weight ? String(s.weight) : "",
-        reps: s.reps ? String(s.reps) : "",
-      }));
-    }
-    return Array.from({ length: item.recommendedSets }, (_, i) => ({ setNumber: i + 1, weight: "", reps: "" }));
-  });
-  const [confirmed, setConfirmed] = useState(() => {
-    const existing = getSessionSets(sessionId).filter((s) => s.programExerciseId === item.id);
-    return existing.length > 0 && existing.every((s) => s.confirmed);
-  });
+  const [loaded, setLoaded] = useState(false);
+  const [rows, setRows] = useState<SetRow[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
+  const [lastLogged, setLastLogged] = useState<SessionSet[] | null>(null);
   const [savedPulse, setSavedPulse] = useState(false);
 
-  const lastLogged = useMemo(
-    () => (exercise ? getLastLoggedSets(userId, exercise.id) : null),
-    [exercise, userId]
-  );
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      getSessionSets(sessionId).then((sets) => sets.filter((s) => s.programExerciseId === item.id)),
+      exercise ? getLastLoggedSets(userId, exercise.id) : Promise.resolve(null),
+    ]).then(([existing, last]) => {
+      if (!active) return;
+      if (existing.length > 0) {
+        setRows(
+          existing.map((s) => ({
+            setNumber: s.setNumber,
+            weight: s.weight ? String(s.weight) : "",
+            reps: s.reps ? String(s.reps) : "",
+          }))
+        );
+        setConfirmed(existing.every((s) => s.confirmed));
+      } else {
+        setRows(Array.from({ length: item.recommendedSets }, (_, i) => ({ setNumber: i + 1, weight: "", reps: "" })));
+        setConfirmed(false);
+      }
+      setLastLogged(last);
+      setLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [sessionId, item.id, item.recommendedSets, userId, exercise]);
 
   const debouncedSave = useDebouncedCallback((setNumber: number, weight: number, reps: number) => {
     saveSet(sessionId, item.id, setNumber, weight, reps);
@@ -72,17 +79,21 @@ export function ExerciseLogCard({
     setRows((prev) => [...prev, { setNumber: prev.length + 1, weight: "", reps: "" }]);
   }
 
-  function handleSaveExercise() {
-    rows.forEach((r) => {
-      saveSet(sessionId, item.id, r.setNumber, Number(r.weight) || 0, Number(r.reps) || 0);
-    });
-    confirmExercise(sessionId, item.id);
+  async function handleSaveExercise() {
+    await Promise.all(
+      rows.map((r) => saveSet(sessionId, item.id, r.setNumber, Number(r.weight) || 0, Number(r.reps) || 0))
+    );
+    await confirmExercise(sessionId, item.id);
     setConfirmed(true);
     setSavedPulse(true);
     setTimeout(() => setSavedPulse(false), 1200);
   }
 
   if (!exercise) return null;
+
+  if (!loaded) {
+    return <Card className="h-40 animate-pulse p-4" />;
+  }
 
   return (
     <Card className={confirmed ? "border-good/40 p-4" : "p-4"}>

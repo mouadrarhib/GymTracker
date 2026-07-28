@@ -30,8 +30,8 @@ export default function ProfilePage() {
   const router = useRouter();
   const { loading, user, profile } = useRequireAuth();
 
-  function handleLogOut() {
-    logOut();
+  async function handleLogOut() {
+    await logOut();
     router.replace("/login");
   }
 
@@ -39,16 +39,7 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-md px-5 pb-10 pt-6">
-      <PageHeader title="Profile" subtitle={user.name} />
-
-      <div className="mb-6 grid grid-cols-2 gap-3">
-        <StatCard label="BMR" value={profile.bmr} unit="kcal" />
-        <StatCard label="TDEE" value={profile.tdee} unit="kcal" />
-        <StatCard label="Calorie target" value={profile.calorieTarget} unit="kcal" wide />
-        <StatCard label="Protein target" value={profile.proteinTargetG} unit="g" wide />
-      </div>
-
-      <ProfileForm userId={user.id} profile={profile} />
+      <ProfileContent userId={user.id} initialProfile={profile} />
 
       <button
         onClick={handleLogOut}
@@ -60,10 +51,40 @@ export default function ProfilePage() {
   );
 }
 
+// Only ever mounted once `profile` has loaded (the parent gates on it), so
+// a lazy useState from the prop is safe — and it becomes the local source
+// of truth after each save, without re-fetching through useRequireAuth.
+function ProfileContent({ userId, initialProfile }: { userId: string; initialProfile: Profile }) {
+  const [profile, setProfile] = useState(initialProfile);
+
+  return (
+    <>
+      <PageHeader title="Profile" subtitle={profile.name} />
+
+      <div className="mb-6 grid grid-cols-2 gap-3">
+        <StatCard label="BMR" value={profile.bmr} unit="kcal" />
+        <StatCard label="TDEE" value={profile.tdee} unit="kcal" />
+        <StatCard label="Calorie target" value={profile.calorieTarget} unit="kcal" wide />
+        <StatCard label="Protein target" value={profile.proteinTargetG} unit="g" wide />
+      </div>
+
+      <ProfileForm userId={userId} profile={profile} onSaved={setProfile} />
+    </>
+  );
+}
+
 // Only ever mounted once `profile` is loaded (the parent gates on it), so
 // lazy useState initializers reading straight from the `profile` prop are
 // safe — no effect needed to seed the form from async data.
-function ProfileForm({ userId, profile }: { userId: string; profile: Profile }) {
+function ProfileForm({
+  userId,
+  profile,
+  onSaved,
+}: {
+  userId: string;
+  profile: Profile;
+  onSaved: (profile: Profile) => void;
+}) {
   const [age, setAge] = useState(String(profile.age));
   const [sex, setSex] = useState<Sex>(profile.sex);
   const [heightCm, setHeightCm] = useState(String(profile.heightCm));
@@ -73,10 +94,12 @@ function ProfileForm({ userId, profile }: { userId: string; profile: Profile }) 
   const [injuryNotes, setInjuryNotes] = useState(profile.injuryNotes);
   const [backInjuryFlag, setBackInjuryFlag] = useState(profile.backInjuryFlag);
   const [savedJustNow, setSavedJustNow] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    saveProfile(userId, {
+    setSubmitting(true);
+    const saved = await saveProfile(userId, {
       age: Number(age),
       sex,
       heightCm: Number(heightCm),
@@ -86,6 +109,8 @@ function ProfileForm({ userId, profile }: { userId: string; profile: Profile }) 
       injuryNotes,
       backInjuryFlag,
     });
+    setSubmitting(false);
+    onSaved(saved);
     setSavedJustNow(true);
     setTimeout(() => setSavedJustNow(false), 2000);
   }
@@ -182,7 +207,7 @@ function ProfileForm({ userId, profile }: { userId: string; profile: Profile }) 
         </span>
       </label>
 
-      <Button type="submit" size="lg" className="w-full">
+      <Button type="submit" size="lg" className="w-full" disabled={submitting}>
         {savedJustNow ? "Saved" : "Save & recalculate"}
       </Button>
     </form>

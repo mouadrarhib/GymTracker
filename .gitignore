@@ -40,3 +40,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# .claude/skills is meant to symlink to .agents/skills (see skills-lock.json);
+# on Windows without symlink privileges (core.symlinks=false), git
+# materializes it as duplicate real files instead of links — not real content,
+# so don't commit the duplicate. .agents/skills is the source of truth.
+.claude/skills

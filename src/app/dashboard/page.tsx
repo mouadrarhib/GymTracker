@@ -1,14 +1,15 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useAsyncData } from "@/lib/hooks/useAsyncData";
 import { getPrograms } from "@/lib/data/programs";
 import { addWeighIn, getWeighIns } from "@/lib/data/weighins";
 import { getExerciseById } from "@/lib/data/exercises";
 import type { WeighIn } from "@/lib/types";
 import {
+  type ChartPoint,
   type DateRange,
   type VolumeMetric,
   getExerciseProgression,
@@ -35,7 +36,11 @@ const RANGE_OPTIONS: { value: DateRange; label: string }[] = [
 export default function DashboardPage() {
   const router = useRouter();
   const { loading, user, profile } = useRequireAuth();
-  const hasPrograms = useLocalData(() => (user ? getPrograms(user.id).length > 0 : false), false);
+  const { data: hasPrograms } = useAsyncData(
+    () => (user ? getPrograms(user.id).then((p) => p.length > 0) : Promise.resolve(false)),
+    [user],
+    false
+  );
 
   const [range, setRange] = useState<DateRange>("month");
   const [bucket, setBucket] = useState<"week" | "month">("week");
@@ -46,41 +51,52 @@ export default function DashboardPage() {
   const [weighInDate, setWeighInDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [weighInWeight, setWeighInWeight] = useState("");
 
-  const loggedDays = useMemo(() => (user ? getLoggedProgramDays(user.id) : []), [user]);
-  const loggedExerciseIds = useMemo(() => (user ? [...getLoggedExerciseIds(user.id)] : []), [user]);
-
-  const volumeData = useMemo(
-    () => (user ? getVolumeByPeriod(user.id, bucket, metric, range, dayTypeId || null) : []),
-    [user, bucket, metric, range, dayTypeId]
+  const { data: loggedDays } = useAsyncData(
+    () => (user ? getLoggedProgramDays(user.id) : Promise.resolve([])),
+    [user],
+    []
+  );
+  const { data: loggedExerciseIds } = useAsyncData(
+    () => (user ? getLoggedExerciseIds(user.id).then((set) => [...set]) : Promise.resolve([])),
+    [user],
+    [] as string[]
   );
 
-  const progressionData = useMemo(
-    () => (user && exerciseId ? getExerciseProgression(user.id, exerciseId, range) : []),
-    [user, exerciseId, range]
+  const { data: volumeData } = useAsyncData<ChartPoint[]>(
+    () => (user ? getVolumeByPeriod(user.id, bucket, metric, range, dayTypeId || null) : Promise.resolve([])),
+    [user, bucket, metric, range, dayTypeId],
+    []
   );
 
-  const weighIns = useLocalData<WeighIn[]>(() => (user ? getWeighIns(user.id) : []), []);
-  const weightTrend = useMemo(
-    () =>
-      weighIns.map((w) => ({
-        x: new Date(w.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-        y: w.weightKg,
-      })),
-    [weighIns]
+  const { data: progressionData } = useAsyncData<ChartPoint[]>(
+    () => (user && exerciseId ? getExerciseProgression(user.id, exerciseId, range) : Promise.resolve([])),
+    [user, exerciseId, range],
+    []
   );
 
-  function handleAddWeighIn(e: FormEvent) {
+  const { data: weighIns, refresh: refreshWeighIns } = useAsyncData<WeighIn[]>(
+    () => (user ? getWeighIns(user.id) : Promise.resolve([])),
+    [user],
+    []
+  );
+  const weightTrend: ChartPoint[] = weighIns.map((w) => ({
+    x: new Date(w.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+    y: w.weightKg,
+  }));
+
+  async function handleAddWeighIn(e: FormEvent) {
     e.preventDefault();
     if (!user || !weighInWeight) return;
-    addWeighIn(user.id, new Date(weighInDate).toISOString(), Number(weighInWeight));
+    await addWeighIn(user.id, new Date(weighInDate).toISOString(), Number(weighInWeight));
     setWeighInWeight("");
+    refreshWeighIns();
   }
 
   if (loading || !user || !profile) return null;
 
   return (
     <div className="mx-auto max-w-md px-5 pb-10 pt-6">
-      <PageHeader title="Dashboard" subtitle={`Welcome back, ${user.name.split(" ")[0]}`} />
+      <PageHeader title="Dashboard" subtitle={`Welcome back, ${profile.name.split(" ")[0]}`} />
 
       {!hasPrograms && (
         <Card className="mb-5 p-4">

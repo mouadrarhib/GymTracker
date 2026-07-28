@@ -3,7 +3,7 @@
 import { FormEvent, use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useAsyncData } from "@/lib/hooks/useAsyncData";
 import {
   addProgramDay,
   deleteProgramDay,
@@ -23,35 +23,41 @@ export default function ProgramDetailPage({ params }: { params: Promise<{ progra
   const { programId } = use(params);
   const router = useRouter();
   const { loading, user } = useRequireAuth();
-  const program = useLocalData<Program | null>(
-    () => (user ? getPrograms(user.id).find((p) => p.id === programId) ?? null : null),
+  const { data: program } = useAsyncData<Program | null>(
+    () =>
+      user
+        ? getPrograms(user.id).then((programs) => programs.find((p) => p.id === programId) ?? null)
+        : Promise.resolve(null),
+    [user, programId],
     null
   );
-  const days = useLocalData<ProgramDay[]>(() => getProgramDays(programId), []);
+  const { data: days, refresh } = useAsyncData<ProgramDay[]>(() => getProgramDays(programId), [programId], []);
   const [creating, setCreating] = useState(false);
   const [label, setLabel] = useState("");
 
-  function handleAddDay(e: FormEvent) {
+  async function handleAddDay(e: FormEvent) {
     e.preventDefault();
     if (!label.trim()) return;
-    addProgramDay(programId, label.trim());
+    await addProgramDay(programId, label.trim());
     setLabel("");
     setCreating(false);
+    refresh();
   }
 
-  function handleDelete(dayId: string) {
+  async function handleDelete(dayId: string) {
     if (!window.confirm("Delete this training day and all its exercises?")) return;
-    deleteProgramDay(dayId);
+    await deleteProgramDay(dayId);
+    refresh();
   }
 
-  function move(dayId: string, direction: -1 | 1) {
+  async function move(dayId: string, direction: -1 | 1) {
     const idx = days.findIndex((d) => d.id === dayId);
     const swapWith = idx + direction;
     if (swapWith < 0 || swapWith >= days.length) return;
     const next = [...days];
     [next[idx], next[swapWith]] = [next[swapWith], next[idx]];
-    const orderedIds = next.map((d) => d.id);
-    reorderProgramDays(programId, orderedIds);
+    await reorderProgramDays(programId, next.map((d) => d.id));
+    refresh();
   }
 
   if (loading || !user) return null;
@@ -134,7 +140,11 @@ function DayRow({
   onMoveUp?: () => void;
   onMoveDown?: () => void;
 }) {
-  const exerciseCount = useLocalData(() => getProgramExercises(day.id).length, 0);
+  const { data: exerciseCount } = useAsyncData(
+    () => getProgramExercises(day.id).then((e) => e.length),
+    [day.id],
+    0
+  );
 
   return (
     <Card className="flex items-center gap-2 p-3">

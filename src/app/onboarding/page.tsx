@@ -1,15 +1,14 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getCurrentUser } from "@/lib/data/auth";
 import { saveProfile } from "@/lib/data/profiles";
-import type { ActivityLevel, Goal, Profile, Sex, User } from "@/lib/types";
+import type { ActivityLevel, Goal, Profile, Sex } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Input, Label, Select, Textarea, FieldGroup } from "@/components/ui/Field";
 import { StatCard } from "@/components/ui/StatCard";
 import { OptionTile } from "@/components/ui/OptionTile";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useCurrentUser } from "@/lib/hooks/useCurrentUser";
 
 const ACTIVITY_OPTIONS: { value: ActivityLevel; label: string; hint: string }[] = [
   { value: "sedentary", label: "Sedentary", hint: "Little to no exercise" },
@@ -27,7 +26,7 @@ const GOAL_OPTIONS: { value: Goal; label: string; hint: string }[] = [
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const user = useLocalData<User | null>(() => getCurrentUser(), null);
+  const { loading, user } = useCurrentUser();
   const [step, setStep] = useState<1 | 2>(1);
   const [profile, setProfile] = useState<Profile | null>(null);
 
@@ -40,17 +39,10 @@ export default function OnboardingPage() {
   const [injuryNotes, setInjuryNotes] = useState("");
   const [backInjuryFlag, setBackInjuryFlag] = useState(false);
 
-  // Client-only redirect decision (not rendered output), so it can read
-  // localStorage directly without the SSR-hydration gating useLocalData
-  // applies to what actually renders.
-  useEffect(() => {
-    if (!getCurrentUser()) router.replace("/login");
-  }, [user, router]);
-
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!user) return;
-    const saved = saveProfile(user.id, {
+    const saved = await saveProfile(user.id, {
       age: Number(age),
       sex,
       heightCm: Number(heightCm),
@@ -64,13 +56,13 @@ export default function OnboardingPage() {
     setStep(2);
   }
 
-  if (!user) return null;
+  if (loading || !user) return null;
 
   if (step === 2 && profile) {
     return (
       <div className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-6 py-12">
         <p className="text-center text-xs font-semibold uppercase tracking-widest text-accent">
-          Welcome, {user.name.split(" ")[0]}
+          Welcome, {String(user.user_metadata?.name ?? user.email ?? "").split(" ")[0]}
         </p>
         <h1 className="mt-2 text-center font-display text-2xl font-bold uppercase tracking-wide">
           Your daily targets

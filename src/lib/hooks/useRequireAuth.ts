@@ -1,35 +1,55 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getCurrentUser } from "@/lib/data/auth";
+import type { User } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
 import { getProfile } from "@/lib/data/profiles";
-import type { Profile, User } from "@/lib/types";
-import { useLocalData } from "./useLocalData";
+import type { Profile } from "@/lib/types";
 
-export function useRequireAuth(): {
+interface AuthState {
   loading: boolean;
   user: User | null;
   profile: Profile | null;
-} {
+}
+
+export function useRequireAuth(): AuthState {
   const router = useRouter();
+  const [state, setState] = useState<AuthState>({ loading: true, user: null, profile: null });
 
-  const user = useLocalData<User | null>(() => getCurrentUser(), null);
-  const profile = useLocalData<Profile | null>(() => (user ? getProfile(user.id) : null), null);
-
-  // Runs client-only (after mount), so it can read localStorage directly
-  // without the SSR-hydration gating `useLocalData` applies to rendered
-  // output — a redirect decision isn't rendered, so there's no mismatch risk.
   useEffect(() => {
-    const currentUser = getCurrentUser();
-    if (!currentUser) {
-      router.replace("/login");
-      return;
-    }
-    if (!getProfile(currentUser.id)) {
-      router.replace("/onboarding");
-    }
-  }, [user, profile, router]);
+    const supabase = createClient();
+    let active = true;
 
-  return { loading: !user || !profile, user, profile };
+    async function resolve(user: User | null) {
+      if (!user) {
+        if (active) setState({ loading: false, user: null, profile: null });
+        router.replace("/login");
+        return;
+      }
+      const profile = await getProfile(user.id);
+      if (!active) return;
+      if (!profile) {
+        setState({ loading: false, user, profile: null });
+        router.replace("/onboarding");
+        return;
+      }
+      setState({ loading: false, user, profile });
+    }
+
+    supabase.auth.getUser().then(({ data }) => resolve(data.user));
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      resolve(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [router]);
+
+  return state;
 }

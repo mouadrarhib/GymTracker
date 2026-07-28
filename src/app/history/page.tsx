@@ -1,8 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useAsyncData } from "@/lib/hooks/useAsyncData";
 import { getSessionHistory, getSessionSets } from "@/lib/data/sessions";
 import { getProgramDay } from "@/lib/data/programs";
 import type { Session } from "@/lib/types";
@@ -11,7 +10,11 @@ import { Card } from "@/components/ui/Card";
 
 export default function HistoryPage() {
   const { loading, user } = useRequireAuth();
-  const sessions = useLocalData<Session[]>(() => (user ? getSessionHistory(user.id) : []), []);
+  const { data: sessions } = useAsyncData<Session[]>(
+    () => (user ? getSessionHistory(user.id) : Promise.resolve([])),
+    [user],
+    []
+  );
 
   if (loading || !user) return null;
 
@@ -35,12 +38,17 @@ export default function HistoryPage() {
 }
 
 function SessionRow({ session }: { session: Session }) {
-  const day = useMemo(() => getProgramDay(session.programDayId), [session.programDayId]);
-  const summary = useMemo(() => {
-    const sets = getSessionSets(session.id).filter((s) => s.reps > 0);
-    const volume = sets.reduce((sum, s) => sum + s.weight * s.reps, 0);
-    return { setCount: sets.length, volume: Math.round(volume) };
-  }, [session.id]);
+  const { data: day } = useAsyncData(() => getProgramDay(session.programDayId), [session.programDayId], undefined);
+  const { data: summary } = useAsyncData(
+    () =>
+      getSessionSets(session.id).then((sets) => {
+        const logged = sets.filter((s) => s.reps > 0);
+        const volume = logged.reduce((sum, s) => sum + s.weight * s.reps, 0);
+        return { setCount: logged.length, volume: Math.round(volume) };
+      }),
+    [session.id],
+    { setCount: 0, volume: 0 }
+  );
 
   return (
     <Card className="flex items-center justify-between p-4">

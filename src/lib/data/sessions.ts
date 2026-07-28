@@ -1,127 +1,186 @@
-import { generateId, readTable, writeTable } from "../storage";
-import type { ProgramExercise, Session, SessionSet } from "../types";
+import { createClient } from "@/lib/supabase/client";
+import type { Session, SessionSet, SessionStatus } from "../types";
 
-export function getSessions(userId: string): Session[] {
-  return readTable<Session>("sessions").filter((s) => s.userId === userId);
-}
-
-export function getSessionHistory(userId: string): Session[] {
-  return getSessions(userId)
-    .filter((s) => s.status === "finished")
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-}
-
-export function getSession(sessionId: string): Session | undefined {
-  return readTable<Session>("sessions").find((s) => s.id === sessionId);
-}
-
-export function getActiveSession(userId: string, programDayId: string): Session | null {
-  const sessions = readTable<Session>("sessions");
-  return (
-    sessions.find(
-      (s) => s.userId === userId && s.programDayId === programDayId && s.status === "in_progress"
-    ) ?? null
-  );
-}
-
-export function startSession(userId: string, programDayId: string): Session {
-  const existing = getActiveSession(userId, programDayId);
-  if (existing) return existing;
-  const session: Session = {
-    id: generateId(),
-    userId,
-    programDayId,
-    date: new Date().toISOString(),
-    status: "in_progress",
+function mapSession(row: {
+  id: string;
+  user_id: string;
+  program_day_id: string;
+  date: string;
+  status: string;
+  finished_at: string | null;
+}): Session {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    programDayId: row.program_day_id,
+    date: row.date,
+    status: row.status as SessionStatus,
+    finishedAt: row.finished_at ?? undefined,
   };
-  writeTable("sessions", [...readTable<Session>("sessions"), session]);
-  return session;
 }
 
-export function getSessionSets(sessionId: string): SessionSet[] {
-  return readTable<SessionSet>("sessionSets")
-    .filter((s) => s.sessionId === sessionId)
-    .sort((a, b) => a.setNumber - b.setNumber);
+function mapSet(row: {
+  id: string;
+  session_id: string;
+  program_exercise_id: string;
+  set_number: number;
+  weight: number;
+  reps: number;
+  confirmed: boolean;
+  updated_at: string;
+}): SessionSet {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    programExerciseId: row.program_exercise_id,
+    setNumber: row.set_number,
+    weight: row.weight,
+    reps: row.reps,
+    confirmed: row.confirmed,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getSessions(userId: string): Promise<Session[]> {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("sessions").select("*").eq("user_id", userId);
+  if (error) throw error;
+  return data.map(mapSession);
+}
+
+export async function getSessionHistory(userId: string): Promise<Session[]> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("sessions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("status", "finished")
+    .order("date", { ascending: false });
+  if (error) throw error;
+  return data.map(mapSession);
+}
+
+export async function getSession(sessionId: string): Promise<Session | undefined> {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("sessions").select("*").eq("id", sessionId).maybeSingle();
+  if (error || !data) return undefined;
+  return mapSession(data);
+}
+
+export async function getActiveSession(userId: string, programDayId: string): Promise<Session | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("sessions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("program_day_id", programDayId)
+    .eq("status", "in_progress")
+    .maybeSingle();
+  if (error || !data) return null;
+  return mapSession(data);
+}
+
+export async function startSession(userId: string, programDayId: string): Promise<Session> {
+  const existing = await getActiveSession(userId, programDayId);
+  if (existing) return existing;
+
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("sessions")
+    .insert({ user_id: userId, program_day_id: programDayId, status: "in_progress" })
+    .select("*")
+    .single();
+  if (error || !data) throw error ?? new Error("Failed to start session");
+  return mapSession(data);
+}
+
+export async function getSessionSets(sessionId: string): Promise<SessionSet[]> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("session_sets")
+    .select("*")
+    .eq("session_id", sessionId)
+    .order("set_number", { ascending: true });
+  if (error) throw error;
+  return data.map(mapSet);
 }
 
 // Debounced autosave draft — upserts weight/reps for a single set without
 // requiring the whole workout to finish first.
-export function saveSet(
+export async function saveSet(
   sessionId: string,
   programExerciseId: string,
   setNumber: number,
   weight: number,
   reps: number
-): SessionSet {
-  const all = readTable<SessionSet>("sessionSets");
-  const idx = all.findIndex(
-    (s) => s.sessionId === sessionId && s.programExerciseId === programExerciseId && s.setNumber === setNumber
-  );
-  const updatedAt = new Date().toISOString();
-  if (idx >= 0) {
-    const updated: SessionSet = { ...all[idx], weight, reps, confirmed: false, updatedAt };
-    const next = [...all];
-    next[idx] = updated;
-    writeTable("sessionSets", next);
-    return updated;
-  }
-  const created: SessionSet = {
-    id: generateId(),
-    sessionId,
-    programExerciseId,
-    setNumber,
-    weight,
-    reps,
-    confirmed: false,
-    updatedAt,
-  };
-  writeTable("sessionSets", [...all, created]);
-  return created;
+): Promise<SessionSet> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("session_sets")
+    .upsert(
+      {
+        session_id: sessionId,
+        program_exercise_id: programExerciseId,
+        set_number: setNumber,
+        weight,
+        reps,
+        confirmed: false,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "session_id,program_exercise_id,set_number" }
+    )
+    .select("*")
+    .single();
+  if (error || !data) throw error ?? new Error("Failed to save set");
+  return mapSet(data);
 }
 
 // "Save exercise" — commits the current draft values for every set under
 // this exercise so they're marked as confirmed rather than an in-flight draft.
-export function confirmExercise(sessionId: string, programExerciseId: string): void {
-  const all = readTable<SessionSet>("sessionSets");
-  writeTable(
-    "sessionSets",
-    all.map((s) =>
-      s.sessionId === sessionId && s.programExerciseId === programExerciseId
-        ? { ...s, confirmed: true }
-        : s
-    )
-  );
+export async function confirmExercise(sessionId: string, programExerciseId: string): Promise<void> {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("session_sets")
+    .update({ confirmed: true })
+    .eq("session_id", sessionId)
+    .eq("program_exercise_id", programExerciseId);
+  if (error) throw error;
 }
 
-export function finishSession(sessionId: string): void {
-  const sessions = readTable<Session>("sessions");
-  writeTable(
-    "sessions",
-    sessions.map((s) =>
-      s.id === sessionId ? { ...s, status: "finished" as const, finishedAt: new Date().toISOString() } : s
-    )
-  );
+export async function finishSession(sessionId: string): Promise<void> {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("sessions")
+    .update({ status: "finished", finished_at: new Date().toISOString() })
+    .eq("id", sessionId);
+  if (error) throw error;
 }
 
 // Last logged numbers for a given exercise (by exerciseId), used as a
 // reference target on the session logging card.
-export function getLastLoggedSets(userId: string, exerciseId: string): SessionSet[] | null {
-  const programExercises = readTable<ProgramExercise>("programExercises");
-  const matchingIds = new Set(
-    programExercises.filter((pe) => pe.exerciseId === exerciseId).map((pe) => pe.id)
-  );
-  if (matchingIds.size === 0) return null;
+export async function getLastLoggedSets(userId: string, exerciseId: string): Promise<SessionSet[] | null> {
+  const supabase = createClient();
 
-  const sets = readTable<SessionSet>("sessionSets");
-  const finishedSessions = getSessions(userId)
-    .filter((s) => s.status === "finished")
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const { data: peRows, error: peError } = await supabase
+    .from("program_exercises")
+    .select("id")
+    .eq("exercise_id", exerciseId);
+  if (peError || !peRows || peRows.length === 0) return null;
+  const peIds = peRows.map((r) => r.id);
 
-  for (const session of finishedSessions) {
-    const sessionSets = sets
-      .filter((s) => s.sessionId === session.id && matchingIds.has(s.programExerciseId))
-      .sort((a, b) => a.setNumber - b.setNumber);
-    if (sessionSets.length > 0) return sessionSets;
-  }
-  return null;
+  const { data, error } = await supabase
+    .from("session_sets")
+    .select("*, sessions!inner(date, status, user_id)")
+    .in("program_exercise_id", peIds)
+    .eq("sessions.status", "finished")
+    .eq("sessions.user_id", userId)
+    .order("date", { referencedTable: "sessions", ascending: false });
+
+  if (error || !data || data.length === 0) return null;
+
+  const latestSessionId = data[0].session_id;
+  return data
+    .filter((row) => row.session_id === latestSessionId)
+    .map(mapSet)
+    .sort((a, b) => a.setNumber - b.setNumber);
 }

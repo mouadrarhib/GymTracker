@@ -18,14 +18,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmEmailSent, setConfirmEmailSent] = useState(false);
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
 
-    const result =
-      mode === "signup" ? signUp(name, email, password) : logIn(email, password);
+    const result = mode === "signup" ? await signUp(name, email, password) : await logIn(email, password);
 
     if (!result.ok || !result.user) {
       setError(result.error ?? "Something went wrong.");
@@ -33,8 +33,35 @@ export default function LoginPage() {
       return;
     }
 
-    const profile = getProfile(result.user.id);
+    if (result.needsEmailConfirmation) {
+      setConfirmEmailSent(true);
+      setSubmitting(false);
+      return;
+    }
+
+    const profile = await getProfile(result.user.id);
     router.replace(profile ? "/dashboard" : "/onboarding");
+  }
+
+  if (confirmEmailSent) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-bg px-6 text-center">
+        <p className="font-display text-2xl font-bold uppercase tracking-wide text-accent">Check your email</p>
+        <p className="max-w-xs text-sm text-text-secondary">
+          We sent a confirmation link to <span className="text-text-primary">{email}</span>. Follow it, then come
+          back and sign in.
+        </p>
+        <Button
+          className="mt-2"
+          onClick={() => {
+            setConfirmEmailSent(false);
+            setMode("signin");
+          }}
+        >
+          Back to sign in
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -104,7 +131,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={4}
+              minLength={6}
               placeholder="••••••••"
             />
           </FieldGroup>
@@ -116,9 +143,7 @@ export default function LoginPage() {
           </Button>
         </form>
 
-        <p className="mt-6 text-center text-xs text-text-muted">
-          Stored on this device only — no account data leaves your browser.
-        </p>
+        <p className="mt-6 text-center text-xs text-text-muted">Synced securely to your account via Supabase.</p>
       </div>
     </div>
   );

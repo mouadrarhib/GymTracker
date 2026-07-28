@@ -2,7 +2,7 @@
 
 import { use, useState } from "react";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useAsyncData } from "@/lib/hooks/useAsyncData";
 import {
   addProgramExercise,
   getProgramDay,
@@ -16,7 +16,7 @@ import { getExerciseById } from "@/lib/data/exercises";
 import { recommendSetsReps } from "@/lib/recommend";
 import { mediaUrl } from "@/lib/media";
 import { titleCase } from "@/lib/format";
-import type { Exercise, ProgramDay, ProgramExercise } from "@/lib/types";
+import type { Exercise, ProgramExercise } from "@/lib/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { BackLink } from "@/components/layout/BackLink";
 import { Card } from "@/components/ui/Card";
@@ -32,28 +32,35 @@ export default function DayEditorPage({
 }) {
   const { programId, dayId } = use(params);
   const { loading, profile } = useRequireAuth();
-  const day = useLocalData<ProgramDay | null>(() => getProgramDay(dayId) ?? null, null);
-  const items = useLocalData<ProgramExercise[]>(() => getProgramExercises(dayId), []);
+  const { data: day, refresh: refreshDay } = useAsyncData(() => getProgramDay(dayId), [dayId], undefined);
+  const { data: items, refresh: refreshItems } = useAsyncData<ProgramExercise[]>(
+    () => getProgramExercises(dayId),
+    [dayId],
+    []
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  function handlePick(exercise: Exercise) {
+  async function handlePick(exercise: Exercise) {
     if (!profile) return;
     const rec = recommendSetsReps(exercise, profile.goal);
-    addProgramExercise(dayId, exercise.id, rec.sets, rec.repsLow, rec.repsHigh);
+    await addProgramExercise(dayId, exercise.id, rec.sets, rec.repsLow, rec.repsHigh);
     setPickerOpen(false);
+    refreshItems();
   }
 
-  function move(id: string, direction: -1 | 1) {
+  async function move(id: string, direction: -1 | 1) {
     const idx = items.findIndex((i) => i.id === id);
     const swapWith = idx + direction;
     if (swapWith < 0 || swapWith >= items.length) return;
     const next = [...items];
     [next[idx], next[swapWith]] = [next[swapWith], next[idx]];
-    reorderProgramExercises(dayId, next.map((i) => i.id));
+    await reorderProgramExercises(dayId, next.map((i) => i.id));
+    refreshItems();
   }
 
-  function handleRename(label: string) {
-    renameProgramDay(dayId, label);
+  async function handleRename(label: string) {
+    await renameProgramDay(dayId, label);
+    refreshDay();
   }
 
   if (loading || !profile) return null;
@@ -89,8 +96,14 @@ export default function DayEditorPage({
             <ProgramExerciseRow
               key={item.id}
               item={item}
-              onChange={(patch) => updateProgramExercise(item.id, patch)}
-              onRemove={() => removeProgramExercise(item.id)}
+              onChange={async (patch) => {
+                await updateProgramExercise(item.id, patch);
+                refreshItems();
+              }}
+              onRemove={async () => {
+                await removeProgramExercise(item.id);
+                refreshItems();
+              }}
               onMoveUp={idx > 0 ? () => move(item.id, -1) : undefined}
               onMoveDown={idx < items.length - 1 ? () => move(item.id, 1) : undefined}
               showCaution={profile.backInjuryFlag}
@@ -230,7 +243,7 @@ function NumberField({ label, value, onChange }: { label: string; value: number;
         min={0}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-9 w-14 rounded-lg border border-border-strong bg-bg-raised text-center text-sm tabular-nums outline-none focus:border-accent"
+        className="no-spinner h-9 w-14 rounded-lg border border-border-strong bg-bg-raised text-center text-sm tabular-nums outline-none focus:border-accent"
       />
     </label>
   );

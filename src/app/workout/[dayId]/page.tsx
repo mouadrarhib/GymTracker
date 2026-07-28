@@ -1,12 +1,12 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
-import { useLocalData } from "@/lib/hooks/useLocalData";
+import { useAsyncData } from "@/lib/hooks/useAsyncData";
 import { getProgramDay, getProgramExercises } from "@/lib/data/programs";
-import { finishSession, getActiveSession, startSession } from "@/lib/data/sessions";
-import type { ProgramDay, ProgramExercise, Session } from "@/lib/types";
+import { finishSession, startSession } from "@/lib/data/sessions";
+import type { ProgramExercise, Session } from "@/lib/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { BackLink } from "@/components/layout/BackLink";
 import { Button } from "@/components/ui/Button";
@@ -16,29 +16,24 @@ export default function WorkoutPage({ params }: { params: Promise<{ dayId: strin
   const { dayId } = use(params);
   const router = useRouter();
   const { loading, user, profile } = useRequireAuth();
-  const day = useLocalData<ProgramDay | null>(() => getProgramDay(dayId) ?? null, null);
-  const items = useLocalData<ProgramExercise[]>(() => getProgramExercises(dayId), []);
+  const { data: day } = useAsyncData(() => getProgramDay(dayId), [dayId], undefined);
+  const { data: items } = useAsyncData<ProgramExercise[]>(() => getProgramExercises(dayId), [dayId], []);
   const [finishing, setFinishing] = useState(false);
 
-  // Ensures an in-progress session exists for this day. This is an
-  // imperative write (idempotent — startSession resumes an existing
-  // in_progress session), not a state mirror, so it belongs in an effect;
-  // the session itself is read back reactively below.
-  useEffect(() => {
-    if (!user) return;
-    startSession(user.id, dayId);
-  }, [user, dayId]);
-
-  const session = useLocalData<Session | null>(
-    () => (user ? getActiveSession(user.id, dayId) : null),
+  // startSession is idempotent (resumes an existing in_progress session, or
+  // creates one) — fetching it directly is simpler than a separate
+  // "ensure it exists" effect plus a reactive read.
+  const { data: session } = useAsyncData<Session | null>(
+    () => (user ? startSession(user.id, dayId) : Promise.resolve(null)),
+    [user, dayId],
     null
   );
   const sessionId = session?.id ?? null;
 
-  function handleFinish() {
+  async function handleFinish() {
     if (!sessionId) return;
-    finishSession(sessionId);
     setFinishing(true);
+    await finishSession(sessionId);
     router.push("/history");
   }
 

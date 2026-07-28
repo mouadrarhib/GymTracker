@@ -9,13 +9,14 @@ export default function Home() {
   const router = useRouter();
 
   useEffect(() => {
-    const user = getCurrentUser();
-    if (!user) {
-      router.replace("/login");
-      return;
-    }
-    const profile = getProfile(user.id);
-    router.replace(profile ? "/dashboard" : "/onboarding");
+    getCurrentUser().then(async (user) => {
+      if (!user) {
+        router.replace("/login");
+        return;
+      }
+      const profile = await getProfile(user.id);
+      router.replace(profile ? "/dashboard" : "/onboarding");
+    });
   }, [router]);
 
   return (

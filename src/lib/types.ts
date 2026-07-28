@@ -1,22 +1,15 @@
-// Data model — designed to map 1:1 onto SQL tables for the Supabase-backed
-// Version 2. Keep every shape here explicit even though it's serialized into
-// localStorage today.
+// App-facing data model — mirrors the Supabase Postgres schema in
+// supabase/migrations/*.sql. Auth identity (id, email) comes from Supabase
+// Auth's own `auth.users`; everything else is one of these tables.
 
 export type Sex = "male" | "female";
 export type ActivityLevel = "sedentary" | "light" | "moderate" | "very_active";
 export type Goal = "muscle_gain" | "fat_loss" | "recomposition" | "maintenance";
 export type SessionStatus = "in_progress" | "finished";
 
-export interface User {
-  id: string;
-  name: string;
-  email: string;
-  passwordHash: string; // local-only mock auth, not real security
-  createdAt: string;
-}
-
 export interface Profile {
-  userId: string;
+  id: string; // = auth.users.id
+  name: string;
   age: number;
   sex: Sex;
   heightCm: number;
@@ -29,6 +22,7 @@ export interface Profile {
   tdee: number;
   calorieTarget: number;
   proteinTargetG: number;
+  onboarded: boolean;
   updatedAt: string;
 }
 

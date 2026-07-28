@@ -1,6 +1,5 @@
-import { readTable } from "./storage";
-import { getSessions } from "./data/sessions";
-import type { ProgramDay, ProgramExercise, Session, SessionSet } from "./types";
+import { createClient } from "@/lib/supabase/client";
+import type { ProgramDay, Session, SessionSet, SessionStatus } from "./types";
 
 export type DateRange = "week" | "month" | "all";
 export type VolumeMetric = "volume" | "sets";
@@ -14,21 +13,67 @@ function rangeStartDate(range: DateRange): Date | null {
   return start;
 }
 
-export function filterSessionsByRange(sessions: Session[], range: DateRange): Session[] {
-  const start = rangeStartDate(range);
-  if (!start) return sessions;
-  return sessions.filter((s) => new Date(s.date) >= start);
+function mapSession(row: {
+  id: string;
+  user_id: string;
+  program_day_id: string;
+  date: string;
+  status: string;
+  finished_at: string | null;
+}): Session {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    programDayId: row.program_day_id,
+    date: row.date,
+    status: row.status as SessionStatus,
+    finishedAt: row.finished_at ?? undefined,
+  };
 }
 
-function sessionSetsBySession(): Map<string, SessionSet[]> {
-  const sets = readTable<SessionSet>("sessionSets");
-  const map = new Map<string, SessionSet[]>();
-  for (const set of sets) {
-    const list = map.get(set.sessionId) ?? [];
-    list.push(set);
-    map.set(set.sessionId, list);
-  }
-  return map;
+function mapSet(row: {
+  id: string;
+  session_id: string;
+  program_exercise_id: string;
+  set_number: number;
+  weight: number;
+  reps: number;
+  confirmed: boolean;
+  updated_at: string;
+}): SessionSet {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    programExerciseId: row.program_exercise_id,
+    setNumber: row.set_number,
+    weight: row.weight,
+    reps: row.reps,
+    confirmed: row.confirmed,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function getFinishedSessions(
+  userId: string,
+  range: DateRange,
+  programDayId?: string | null
+): Promise<Session[]> {
+  const supabase = createClient();
+  let query = supabase.from("sessions").select("*").eq("user_id", userId).eq("status", "finished");
+  if (programDayId) query = query.eq("program_day_id", programDayId);
+  const start = rangeStartDate(range);
+  if (start) query = query.gte("date", start.toISOString());
+  const { data, error } = await query;
+  if (error) throw error;
+  return data.map(mapSession);
+}
+
+async function getSetsForSessions(sessionIds: string[]): Promise<SessionSet[]> {
+  if (sessionIds.length === 0) return [];
+  const supabase = createClient();
+  const { data, error } = await supabase.from("session_sets").select("*").in("session_id", sessionIds);
+  if (error) throw error;
+  return data.map(mapSet);
 }
 
 function sessionMetric(sets: SessionSet[], metric: VolumeMetric): number {
@@ -52,24 +97,35 @@ function monthLabel(date: Date): string {
   return date.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
 }
 
-export function getVolumeByPeriod(
+function startOfWeek(date: Date): Date {
+  const d = new Date(date);
+  d.setDate(d.getDate() - d.getDay());
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export async function getVolumeByPeriod(
   userId: string,
   bucket: "week" | "month",
   metric: VolumeMetric,
   range: DateRange,
   programDayId: string | null
-): ChartPoint[] {
-  let sessions = getSessions(userId).filter((s) => s.status === "finished");
-  if (programDayId) sessions = sessions.filter((s) => s.programDayId === programDayId);
-  sessions = filterSessionsByRange(sessions, range);
+): Promise<ChartPoint[]> {
+  const sessions = await getFinishedSessions(userId, range, programDayId);
+  const sets = await getSetsForSessions(sessions.map((s) => s.id));
+  const setsBySession = new Map<string, SessionSet[]>();
+  for (const set of sets) {
+    const list = setsBySession.get(set.sessionId) ?? [];
+    list.push(set);
+    setsBySession.set(set.sessionId, list);
+  }
 
-  const setsBySession = sessionSetsBySession();
   const buckets = new Map<string, { order: number; value: number }>();
-
   for (const session of sessions) {
     const date = new Date(session.date);
     const key = bucket === "week" ? weekLabel(date) : monthLabel(date);
-    const order = bucket === "week" ? startOfWeek(date).getTime() : new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+    const order =
+      bucket === "week" ? startOfWeek(date).getTime() : new Date(date.getFullYear(), date.getMonth(), 1).getTime();
     const value = sessionMetric(setsBySession.get(session.id) ?? [], metric);
     const existing = buckets.get(key);
     buckets.set(key, { order, value: (existing?.value ?? 0) + value });
@@ -80,43 +136,55 @@ export function getVolumeByPeriod(
     .map(([x, { value }]) => ({ x, y: Math.round(value) }));
 }
 
-function startOfWeek(date: Date): Date {
-  const d = new Date(date);
-  d.setDate(d.getDate() - d.getDay());
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
+export async function getLoggedExerciseIds(userId: string): Promise<Set<string>> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("session_sets")
+    .select("program_exercises(exercise_id), sessions!inner(status, user_id)")
+    .eq("sessions.status", "finished")
+    .eq("sessions.user_id", userId);
+  if (error) throw error;
 
-export function getLoggedExerciseIds(userId: string): Set<string> {
-  const sessions = getSessions(userId).filter((s) => s.status === "finished");
-  const sessionIds = new Set(sessions.map((s) => s.id));
-  const sets = readTable<SessionSet>("sessionSets").filter((s) => sessionIds.has(s.sessionId));
-  const programExercises = readTable<ProgramExercise>("programExercises");
-  const peById = new Map(programExercises.map((pe) => [pe.id, pe]));
   const exerciseIds = new Set<string>();
-  for (const set of sets) {
-    const pe = peById.get(set.programExerciseId);
-    if (pe) exerciseIds.add(pe.exerciseId);
+  for (const row of data) {
+    const exerciseId = row.program_exercises?.exercise_id;
+    if (exerciseId) exerciseIds.add(exerciseId);
   }
   return exerciseIds;
 }
 
-export function getExerciseProgression(userId: string, exerciseId: string, range: DateRange): ChartPoint[] {
-  const programExercises = readTable<ProgramExercise>("programExercises").filter(
-    (pe) => pe.exerciseId === exerciseId
-  );
-  const peIds = new Set(programExercises.map((pe) => pe.id));
-  let sessions = getSessions(userId).filter((s) => s.status === "finished");
-  sessions = filterSessionsByRange(sessions, range).sort(
+export async function getExerciseProgression(
+  userId: string,
+  exerciseId: string,
+  range: DateRange
+): Promise<ChartPoint[]> {
+  const supabase = createClient();
+  const { data: peRows, error: peError } = await supabase
+    .from("program_exercises")
+    .select("id")
+    .eq("exercise_id", exerciseId);
+  if (peError) throw peError;
+  const peIds = new Set((peRows ?? []).map((r) => r.id));
+  if (peIds.size === 0) return [];
+
+  const sessions = (await getFinishedSessions(userId, range)).sort(
     (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
   );
+  const sets = await getSetsForSessions(sessions.map((s) => s.id));
+  const setsBySession = new Map<string, SessionSet[]>();
+  for (const set of sets) {
+    const list = setsBySession.get(set.sessionId) ?? [];
+    list.push(set);
+    setsBySession.set(set.sessionId, list);
+  }
 
-  const setsBySession = sessionSetsBySession();
   const points: ChartPoint[] = [];
   for (const session of sessions) {
-    const sets = (setsBySession.get(session.id) ?? []).filter((s) => peIds.has(s.programExerciseId) && s.reps > 0);
-    if (sets.length === 0) continue;
-    const topWeight = Math.max(...sets.map((s) => s.weight));
+    const sessionSets = (setsBySession.get(session.id) ?? []).filter(
+      (s) => peIds.has(s.programExerciseId) && s.reps > 0
+    );
+    if (sessionSets.length === 0) continue;
+    const topWeight = Math.max(...sessionSets.map((s) => s.weight));
     points.push({
       x: new Date(session.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
       y: topWeight,
@@ -125,9 +193,13 @@ export function getExerciseProgression(userId: string, exerciseId: string, range
   return points;
 }
 
-export function getLoggedProgramDays(userId: string): ProgramDay[] {
-  const sessions = getSessions(userId).filter((s) => s.status === "finished");
-  const dayIds = new Set(sessions.map((s) => s.programDayId));
-  const days = readTable<ProgramDay>("programDays");
-  return days.filter((d) => dayIds.has(d.id));
+export async function getLoggedProgramDays(userId: string): Promise<ProgramDay[]> {
+  const sessions = await getFinishedSessions(userId, "all");
+  const dayIds = [...new Set(sessions.map((s) => s.programDayId))];
+  if (dayIds.length === 0) return [];
+
+  const supabase = createClient();
+  const { data, error } = await supabase.from("program_days").select("*").in("id", dayIds);
+  if (error) throw error;
+  return data.map((row) => ({ id: row.id, programId: row.program_id, label: row.label, order: row.order }));
 }
